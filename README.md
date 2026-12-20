@@ -101,11 +101,65 @@ The web interface has one theme, Modern: sidebar menu, status bar that stays in 
 dark mode that follows your system, and a layout that works on small screens. It uses no files from
 outside the node. Details are in [MODERNIZATION.md](MODERNIZATION.md).
 
+With the WebSocket bridge running (see below), the pages also update by themselves: the peer bar,
+the alert counter, the queue progress and a notification when something new happens, without
+reloading the page. Without the bridge the pages work as before.
+
 ## WebSocket bridge (optional)
 
-Off until you run `make bridge-start`. It creates `~/.local/share/hyphanet/conf/wsbridge.conf` with
-a random access token. See [MODERNIZATION.md](MODERNIZATION.md) for the protocol and the security
-settings.
+The bridge is a small separate program that lets browsers and scripts talk to the node's FCP port
+over a WebSocket. The node itself is not changed. It is off until you start it:
+
+    make bridge-start     # also: make bridge-stop, make bridge-status
+
+The first start creates `~/.local/share/hyphanet/conf/wsbridge.conf` with a random access token
+(owner-only permissions). Logs go to `logs/wsbridge-<date>.log`.
+
+### Use it from the web interface
+
+Add the address you open in the browser to `allowedOrigins`, then restart the bridge:
+
+    allowedOrigins=http://127.0.0.1:8888,http://localhost:8888
+
+After that, pages update by themselves: the peer bar, the alert counter, the queue progress and
+notifications. The node puts the bridge address and token into the pages of full-access clients,
+and the browser connects without any setup.
+
+### Use it from a script
+
+Connect to `ws://127.0.0.1:9482/fcp` with any WebSocket client. No Origin header is needed; the
+token is.
+
+1. Send `{"t":"auth","app":"<token>"}`. The bridge answers `{"t":"ready","session":"...",...}`.
+2. Send FCP messages as JSON: `{"t":"fcp","id":1,"name":"ClientHello","fields":{...}}`. Ids count up from 1.
+3. Events come back as `{"t":"fcp","seq":1,"name":"NodeHello","fields":{...}}`.
+4. Acknowledge events with `{"t":"ack","n":<seq>}`. If the connection drops, reconnect with
+   `"session"` and `"ack"` in the first frame within `resumeSeconds` and nothing is lost.
+5. Files travel as `chunk` frames of up to 32 KiB after a message that has `"chunks":N`.
+
+The complete protocol is in [MODERNIZATION.md](MODERNIZATION.md).
+
+### Settings in `wsbridge.conf`
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `bind`, `port`, `path` | `127.0.0.1`, `9482`, `/fcp` | where the bridge listens |
+| `fcpHost`, `fcpPort` | `127.0.0.1`, `9481` | where the node's FCP is |
+| `token` | random | the access token, at least 32 characters |
+| `allowedOrigins` | empty | web pages allowed to connect, comma separated |
+| `maxPendingBytes` | 16 MiB | largest message with data, up to 256 MiB |
+| `maxConnections` | 8 | clients at the same time |
+| `idleTimeoutSeconds` | 300 | closes a silent connection |
+| `resumeSeconds` | 60 | how long a dropped session can be resumed |
+| `tlsKeystore`, `tlsKeystorePassword` | empty | needed to listen on a non-local address (`wss://`) |
+
+### Security
+
+- Local only by default. A non-local `bind` is refused unless `tlsKeystore` is set.
+- Login comes first, the token is compared in constant time, and a wrong token is closed with code 4001.
+- Keep `bind=127.0.0.1` and keep `allowedOrigins` to your own interface address: anyone who can
+  read the source of a full-access page can read the token.
+- The bridge has not had a security review yet.
 
 ## Testing
 

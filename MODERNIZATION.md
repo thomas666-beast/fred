@@ -10,6 +10,7 @@ Scope for now: Linux only. Windows and macOS come after Linux is fully working.
 | --- | --- | --- |
 | Modern theme, now the only theme | Finished on Linux | Checked in a browser on a test node: light, dark, small screen. The 24 older themes and the CSS only they used are removed. |
 | WebSocket bridge | Finished, not security reviewed | 17 automated tests pass. Also checked against a real node with an independent client. |
+| Live web interface through the bridge | Works, checked by hand | Peer bar, alert counter, upload progress and notifications update without a page reload (see below). No automated tests yet. |
 | Makefile: build, test, local install, start and stop of node and bridge | Finished on Linux | Tested: install, start, status, stop, bridge start and stop. |
 | Java launcher instead of the Tanuki wrapper (`freenet.launcher`) | Finished on Linux | Tested with a real node on JDK 17, 21 and 27: start, stop, Restart button (exit 100), thread dump button, crash restart, hang watchdog, bridge. |
 | Native installers with their own Java runtime | Linux .deb tested; macOS .dmg and Windows .exe not yet built | jpackage, see `packaging/packaging.gradle`. Portable zip/tar.gz for FreeBSD and OpenBSD (not yet run on a BSD). |
@@ -18,7 +19,7 @@ Scope for now: Linux only. Windows and macOS come after Linux is fully working.
 | Old and new node side by side | Planned | |
 | Core cleanup (splitting large classes, removing dead code) | Planned | Only the theme list in `PageMaker.java` was reduced to one entry. |
 | Windows and macOS installers and CI | Planned | After Linux. |
-| Security review of the bridge | Planned | Until done, treat the bridge as unreviewed. |
+| Security review of the bridge and of the live web interface | Planned | Until done, treat both as unreviewed. |
 
 ## Compatibility
 
@@ -38,6 +39,35 @@ Plain HTML, CSS and JavaScript, no external assets.
 
 It is the default; there is nothing to choose.
 
+## Live web interface
+
+When the bridge is running, the pages of the node update by themselves. Without the bridge nothing changes: the page works as before.
+
+What updates:
+
+- Notifications: a toast for each new alert (alerts that already existed when the page opened are skipped). Severe alerts stay longer.
+- Status bar: the peer bar and the alert counter.
+- Queue pages: the progress and last-activity cells, and the table layout when a request finishes. If rows are selected or a form field has focus, the page only shows a toast and does not replace anything.
+- A toast when an upload finishes.
+
+How it works:
+
+1. `PageMaker` writes `<meta name="hy-bridge" content="ws://127.0.0.1:9482/fcp" data-token="...">` into the page head. This happens only for full-access clients, only when JavaScript is enabled, and only when `conf/wsbridge.conf` exists with a valid token.
+2. `script.js` (`live()`) connects to the bridge, logs in with the token, sends `ClientHello`, `WatchGlobal` and `WatchFeeds`, and lists the peers every 5 seconds.
+3. FCP events only signal that something changed. The page then fetches its own URL (at most once every 2 seconds, only while the tab is visible) and copies the server-rendered HTML for the status bar and the queue cells. The server stays the source of the numbers, so they match what a normal page load shows.
+
+Code changes outside the theme:
+
+- `freenet.clients.wsbridge.WsBridgePageInfo` (new, public): read-only view of `conf/wsbridge.conf`. It never creates the file. It looks in `hyphanet.home`, `HYPHANET_HOME`, `~/.local/share/hyphanet`, then `../conf` and the working directory.
+- `PageMaker.getPageNode`: the meta tag described above.
+- `ToadletContextImpl.generateCSP`: for pages that may run scripts (the node's own interface), `connect-src 'self' <bridge origin>` is added. Pages with content from the network keep the strict policy and cannot reach the bridge.
+
+Known limits:
+
+- The peer count shown comes from the server. The browser counts `CONNECTED` and `BACKED OFF` peers only to decide when to refresh.
+- Dismissing an alert elsewhere is not pushed by the node; the counter catches up on the next event.
+- The refresh requests the current page again, which is more costly on heavy pages.
+
 ## WebSocket bridge (optional, off unless you start it)
 
 It runs as its own program and connects to FCP like any client, so the node is not changed.
@@ -46,7 +76,7 @@ Start it:
 
     make bridge-start     # and make bridge-stop, make bridge-status
 
-On first start it creates `wsbridge.conf` in the node data directory (owner-only permissions) with a random token. All settings are in that file, nothing is exported or passed as flags.
+On first start it creates `conf/wsbridge.conf` (in the install folder, `~/.local/share/hyphanet/conf` by default) with owner-only permissions and a random token. All settings are in that file, nothing is exported or passed as flags. For the web interface set `allowedOrigins` to the address of the interface, for example `http://127.0.0.1:8888,http://localhost:8888`, then run `make bridge-stop` and `make bridge-start`.
 
 Defaults: listens on `127.0.0.1:9482`, path `/fcp`, connects to FCP at `127.0.0.1:9481`.
 
@@ -56,19 +86,20 @@ Protocol (JSON text frames, one FCP message per event):
 - Server answers `{"t":"ready","session":...,"resumed":...,"lastClientId":...}`.
 - Client sends `{"t":"fcp","id":1,"name":"ClientHello","fields":{...}}`. Ids count up from 1.
 - Server sends `{"t":"fcp","seq":1,"name":"NodeHello","fields":{...}}`.
-- Data: a message with data carries `"chunks":N`, followed by N frames `{"t":"chunk","id"|"seq":...,"i":k,"b64":"..."}` of up to 32 KiB. `DataLength` is set by the bridge.
+- Data: a message with data carries `"chunks":N`, followed by N frames `{"t":"chunk","id"|"seq":...,"i":k,"b64":"..."}` of up to 32 KiB. `DataLength` is set by the bridge. This works in both directions, so a client can upload with `ClientPut` and `UploadFrom=direct`.
 - Acks are cumulative: `{"t":"ack","n":N}` in both directions. The bridge keeps unacknowledged events, resends them after `retryMillis`, and replays them when a client resumes within `resumeSeconds`.
 
-Protocol note: the login model follows Rennari (app token, first-frame auth for browsers, close code 4001, Origin check with HTTP 403). The frame names above are this bridge's own; they have not been compared with the Rennari wire format and may need aligning.
+Protocol note: the login model follows Rennari (app token, first-frame auth, close code 4001, Origin check with HTTP 403). The frame names above are this bridge's own and are not the Rennari wire format: clients written for Rennari cannot connect as they are. The transport is a plain WebSocket (RFC 6455) with text frames.
 
 Security:
 
 - Local only by default. A non-local `bind` is refused unless `tlsKeystore` is set (wss://).
 - Login before anything else; the token is compared in constant time; a wrong token waits one second and closes with 4001.
 - Origin allowlist (`allowedOrigins`). A request with an Origin that is not listed gets 403. A request with no Origin header (not a browser) is allowed but still needs the token.
-- Limits: message size (1 MiB), connections (8), login timeout (10 s), idle timeout (300 s), unacknowledged data per session (16 MiB; the bridge stops reading from FCP until the client acknowledges).
-- Known limit: a single FCP message with data larger than `maxPendingBytes` closes the session. For big files use FCP with `ReturnType=disk`.
+- Limits: message size (1 MiB), connections (8), login timeout (10 s), idle timeout (300 s), unacknowledged data per session (`maxPendingBytes`, 16 MiB by default, at most 256 MiB; the bridge stops reading from FCP until the client acknowledges).
+- Known limit: a single FCP message with data larger than `maxPendingBytes` closes the session. Large files need a larger `maxPendingBytes`, the HTTP upload page, or FCP `UploadFrom=disk`; for large downloads use `ReturnType=disk`.
 - Text frames only; binary frames are refused.
+- The token is written into the head of every full-access page of the web interface, so anyone who can read the page source of such a page can use the bridge. Keep `bind=127.0.0.1` and keep `allowedOrigins` to your own interface address. This is part of the security review that is still planned.
 
 ## Name
 
@@ -84,6 +115,8 @@ Everything goes through `make`; see the README for the table of commands. Node d
 
     make test
     ./gradlew test --tests 'freenet.clients.wsbridge.*'     # bridge only
+
+The live web interface has no automated tests yet.
 
 ## Testing safely
 

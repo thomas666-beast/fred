@@ -5,10 +5,12 @@
  *  - sidebar collapses to an icon rail (remembered); drawer on small screens
  *  - section name above the page title
  *  - fold long cards, filter long tables, copy buttons next to keys
+ *  - live updates (upload progress, notifications, peer count) through the WebSocket bridge
  */
 (function () {
   'use strict';
   var root = document.documentElement;
+
 
   function ready(fn) {
     if (document.readyState !== 'loading') fn(); else document.addEventListener('DOMContentLoaded', fn);
@@ -24,20 +26,23 @@
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
   function each(list, fn) { Array.prototype.forEach.call(list, fn); }
 
+
   // Apply saved choices before the first paint (this script is loaded in <head>).
   var saved = stored('hmodern-theme');
   if (saved === 'light' || saved === 'dark') root.setAttribute('data-theme', saved);
   if (stored('hmodern-rail') === '1') root.classList.add('nav-rail');
 
+
   /* ---------- toast */
   var toastTimer;
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = document.getElementById('toast');
     if (!t) { t = el('div', { id: 'toast', role: 'status' }); document.body.appendChild(t); }
     t.textContent = ''; t.appendChild(icon('check')); t.appendChild(document.createTextNode(msg));
     t.classList.add('show'); clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1600);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, ms || 1600);
   }
+
 
   /* ---------- theme: system -> light -> dark */
   var MODES = ['system', 'light', 'dark'];
@@ -60,6 +65,7 @@
     return b;
   }
 
+
   /* ---------- menu entries (for search and the section name) */
   function menuEntries() {
     var out = [];
@@ -74,12 +80,14 @@
     return out;
   }
 
+
   function crumb() {
     var sel = document.querySelector('#navlist > li.navlist-selected > a');
     var h1 = document.querySelector('#topbar h1');
     if (!sel || !h1) return;
     h1.parentNode.insertBefore(el('span', { 'class': 'crumb' }, sel.textContent.trim()), h1);
   }
+
 
   /* ---------- quick search palette */
   var palette, input, list, items = [], active = 0;
@@ -96,6 +104,7 @@
     foot.innerHTML = '<span><kbd>\u2191</kbd> <kbd>\u2193</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd> <kbd>K</kbd> toggle</span>';
     palette.appendChild(bar); palette.appendChild(list); palette.appendChild(foot);
     back.appendChild(palette); document.body.appendChild(back);
+
 
     function render() {
       var q = input.value.trim().toLowerCase();
@@ -134,6 +143,7 @@
     }
     function go(i) { var e = items[i]; if (e) location.href = e.href; }
 
+
     input.addEventListener('input', function () { active = 0; render(); });
     input.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowDown') { ev.preventDefault(); active = (active + 1) % Math.max(items.length, 1); mark(); }
@@ -157,6 +167,7 @@
     return back && back.classList.contains('open');
   }
 
+
   /* ---------- top bar tools and sidebar */
   function chrome(entries) {
     var tools = el('div', { id: 'top-tools' });
@@ -171,6 +182,7 @@
           document.body.classList.remove('nav-open');
       });
 
+
       var foot = el('div', { 'class': 'nav-foot' });
       var rail = el('button', { type: 'button', 'class': 'rail-btn', title: 'Collapse or expand the menu' });
       rail.appendChild(icon('sidebar')); rail.appendChild(el('span', {}, 'Collapse'));
@@ -180,6 +192,7 @@
       });
       foot.appendChild(rail);
       nav.appendChild(foot);
+
 
       // Tooltips in rail mode
       each(nav.querySelectorAll('#navlist ul li a'), function (a) { if (!a.title) a.title = a.textContent.trim(); });
@@ -198,6 +211,7 @@
     document.body.appendChild(tools);
   }
 
+
   /* ---------- keyboard */
   function keys() {
     document.addEventListener('keydown', function (e) {
@@ -215,6 +229,7 @@
       }
     });
   }
+
 
   /* ---------- fold long cards (state kept per page + card title) */
   function folding() {
@@ -237,6 +252,7 @@
     });
   }
 
+
   /* ---------- filter box above tables with more than 8 rows */
   function tableFilters() {
     each(document.querySelectorAll('#content table'), function (table) {
@@ -254,6 +270,7 @@
       table.parentNode.insertBefore(input, table);
     });
   }
+
 
   /* ---------- copy button next to Hyphanet keys */
   var KEY_RE = /\b(?:CHK|SSK|USK)@[A-Za-z0-9~\-]{20,}(?:,[A-Za-z0-9~\-]+)*(?:\/[^\s<"]*)?/;
@@ -283,8 +300,133 @@
     });
   }
 
+
+  /* ---------- live updates through the WebSocket bridge (optional) */
+  function live() {
+    var meta = document.querySelector('meta[name=hy-bridge]');
+    if (!meta) return;
+    var url = meta.getAttribute('content');
+    var token = meta.getAttribute('data-token');
+    var loadedAt = Date.now();
+    var ws = null, nextId = 1, session = null, lastSeq = 0, counting = null, retry = 2000;
+    var lastUp = null, timer = null, lastRun = 0;
+    var QUEUE_MSG = /^(SimpleProgress|Put|Get|Persistent|URIGenerated|DataFound|AllData|SendingToNetwork|ExpectedHashes|FinishedCompression|StartedCompression)/;
+
+    function send(name, fields) {
+      if (ws && ws.readyState === 1)
+        ws.send(JSON.stringify({ t: 'fcp', id: nextId++, name: name, fields: fields || {} }));
+    }
+
+    function schedule() {
+      if (timer || document.hidden) return;
+      timer = setTimeout(function () { timer = null; lastRun = Date.now(); refresh(); },
+                         Math.max(0, 2000 - (Date.now() - lastRun)));
+    }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
+
+    function refresh() {
+      fetch(location.pathname + location.search, { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+        .then(function (html) {
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          patchStatus(doc);
+          patchQueue(doc);
+        })
+        .catch(function () { /* try again on the next event */ });
+    }
+
+    function patchStatus(doc) {
+      var a = document.getElementById('statusbar'), b = doc.getElementById('statusbar');
+      if (a && b && a.innerHTML !== b.innerHTML) a.innerHTML = b.innerHTML;
+    }
+
+    function patchQueue(doc) {
+      var sel = 'input[type=checkbox][name^="identifier-"]';
+      var boxes = document.querySelectorAll(sel);
+      if (!boxes.length) return;
+      var fresh = {}, count = 0;
+      each(doc.querySelectorAll(sel), function (b) { fresh[b.value] = b.closest('tr'); count++; });
+      var changed = count !== boxes.length, anyChecked = false;
+      each(boxes, function (b) {
+        if (b.checked) anyChecked = true;
+        var row = b.closest('tr'), nrow = fresh[b.value];
+        if (!nrow) { changed = true; return; }
+        each(['request-progress', 'request-last-activity'], function (cls) {
+          var x = row.querySelector('td.' + cls), y = nrow.querySelector('td.' + cls);
+          if (!!x !== !!y) changed = true;
+          else if (x && x.innerHTML !== y.innerHTML) x.innerHTML = y.innerHTML;
+        });
+      });
+      if (!changed) return;
+      var last = Number(stored('hmodern-reload') || 0);
+      if (anyChecked || Date.now() - last < 10000) { toast('The queue changed. Reload to see it.', 6000); return; }
+      store('hmodern-reload', String(Date.now()));
+      location.reload();
+    }
+
+    function onFcp(name, f) {
+      if (name === 'PutSuccessful') {
+        toast('Upload finished');
+      } else if (name === 'Peer') {
+        if (counting) {
+          var s = f['volatile.status'];
+          if (s === 'CONNECTED' || s === 'BACKED OFF') counting.up++;
+        }
+      } else if (name === 'EndListPeers' && counting) {
+        if (lastUp !== null && counting.up !== lastUp) schedule();
+        lastUp = counting.up;
+        counting = null;
+      } else if (name === 'Feed') {
+        if (Number(f.UpdatedTime) < loadedAt) return;
+        var important = Number(f.PriorityClass) <= 1;
+        toast((f.Header || 'Notification') + (f.ShortText ? ': ' + f.ShortText : ''),
+              important ? 8000 : 4000);
+        schedule();
+      }
+      if (QUEUE_MSG.test(name)) schedule();
+    }
+
+    function connect() {
+      try { ws = new WebSocket(url); } catch (e) { setTimeout(connect, retry); return; }
+      ws.onopen = function () {
+        ws.send(JSON.stringify({ t: 'auth', app: token, session: session, ack: lastSeq }));
+      };
+      ws.onmessage = function (ev) {
+        var m;
+        try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m.t === 'ready') {
+          retry = 2000;
+          session = m.session;
+          nextId = m.lastClientId + 1;
+          if (!m.resumed) {
+            send('ClientHello', { Name: 'ui-' + Math.random().toString(36).slice(2), ExpectedVersion: '2.0' });
+            send('WatchGlobal', { Enabled: 'true' });
+            send('WatchFeeds', { Enabled: 'true' });
+          }
+        } else if (m.t === 'fcp' && m.seq > lastSeq) {
+          lastSeq = m.seq;
+          ws.send(JSON.stringify({ t: 'ack', n: lastSeq }));
+          onFcp(m.name, m.fields || {});
+        } else if (m.t === 'error' && m.code === 'unknown_session') {
+          session = null; lastSeq = 0;
+        }
+      };
+      ws.onclose = function () {
+        setTimeout(connect, retry);
+        retry = Math.min(retry * 2, 30000);
+      };
+    }
+    connect();
+    setInterval(function () {
+      if (!counting && ws && ws.readyState === 1 && session) {
+        counting = { up: 0 };
+        send('ListPeers', { WithVolatile: 'true' });
+      }
+    }, 5000);
+  }
+
   ready(function () {
     var entries = menuEntries();
-    crumb(); chrome(entries); keys(); folding(); tableFilters(); copyButtons();
+    crumb(); chrome(entries); keys(); folding(); tableFilters(); copyButtons(); live();
   });
 })();
