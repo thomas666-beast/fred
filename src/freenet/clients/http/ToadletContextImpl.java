@@ -46,6 +46,8 @@ import freenet.support.io.FileUtil;
 import freenet.support.io.LineReadingInputStream;
 import freenet.support.io.TooLongException;
 
+import freenet.clients.wsbridge.WsBridgePageInfo;
+
 import static java.util.concurrent.TimeUnit.DAYS;
 /**
  * ToadletContext implementation, including all the icky HTTP parsing etc.
@@ -474,20 +476,25 @@ public class ToadletContextImpl implements ToadletContext {
 	}
 	
 	private static String generateCSP(boolean allowScripts, boolean allowFrames) {
-	    StringBuilder sb = new StringBuilder();
-	    // allow access to blobs, because these are purely local
-	    sb.append("default-src 'self' blob:; script-src ");
-	    sb.append(allowScripts
-					? "'self' 'unsafe-inline'"
-					: generateRestrictedScriptSrc());
-	    sb.append("; frame-src ");
-        sb.append(allowFrames ? "'self'" : "'none'");
-        sb.append("; object-src 'none'");
-        // Always send unsafe-inline for CSS. This is safe given it can't use external stuff anyway.
-        // It's only strictly needed for fproxy.
-        sb.append("; style-src 'self' 'unsafe-inline'");
-        return sb.toString();
-    }
+		StringBuilder sb = new StringBuilder();
+		// allow access to blobs, because these are purely local
+		sb.append("default-src 'self' blob:; script-src ");
+		sb.append(allowScripts
+				? "'self' 'unsafe-inline'"
+				: generateRestrictedScriptSrc());
+		sb.append("; frame-src ");
+		sb.append(allowFrames ? "'self'" : "'none'");
+		sb.append("; object-src 'none'");
+		// Always send unsafe-inline for CSS. This is safe given it can't use external stuff anyway.
+		// It's only strictly needed for fproxy.
+		sb.append("; style-src 'self' 'unsafe-inline'");
+		// Live updates: only the node's own pages (scripts allowed) may reach the local WebSocket bridge.
+		if (allowScripts) {
+			String bridge = WsBridgePageInfo.origin();
+			if (bridge != null) sb.append("; connect-src 'self' ").append(bridge);
+		}
+		return sb.toString();
+	}
 
 	private static String generateRestrictedScriptSrc() {
 		// TODO: auto-generate these hashes from the path to the source file

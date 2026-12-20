@@ -101,11 +101,34 @@ The web interface has one theme, Modern: sidebar menu, status bar that stays in 
 dark mode that follows your system, and a layout that works on small screens. It uses no files from
 outside the node. Details are in [MODERNIZATION.md](MODERNIZATION.md).
 
+With the WebSocket bridge running (see below), the pages also update by themselves: the peer bar,
+the alert counter, the queue progress and a notification when something new happens, without
+reloading the page. Without the bridge the pages work as before.
+
 ## WebSocket bridge (optional)
 
-Off until you run `make bridge-start`. It creates `~/.local/share/hyphanet/conf/wsbridge.conf` with
-a random access token. See [MODERNIZATION.md](MODERNIZATION.md) for the protocol and the security
-settings.
+The bridge is a separate program that lets browsers and scripts talk to the node's FCP port over a
+WebSocket. The node itself is not changed. It is off until you start it:
+
+    make bridge-start     # also: make bridge-stop, make bridge-status
+
+The first start creates `~/.local/share/hyphanet/conf/wsbridge.conf` with a random access token.
+It listens on `127.0.0.1:9482`, path `/fcp`, and connects to FCP on `127.0.0.1:9481`.
+
+To use it from the web interface, list the address you open in the browser in `allowedOrigins`
+(comma separated), then restart the bridge:
+
+    allowedOrigins=http://127.0.0.1:8888,http://localhost:8888
+
+When the bridge is running, the node adds its address and token to the pages for full-access
+clients, and the browser connects by itself. Keep `bind=127.0.0.1`: anyone who can read the source
+of such a page can use the bridge. A bridge that is not local is refused unless `tlsKeystore` is
+set. The bridge is not security reviewed yet.
+
+Scripts can connect with any WebSocket client: send `{"t":"auth","app":"<token>"}` first, then FCP
+messages as JSON frames. Files go in as `chunk` frames, up to `maxPendingBytes` per message
+(16 MiB by default). The frame format, the limits and the security settings are in
+[MODERNIZATION.md](MODERNIZATION.md).
 
 ## Testing
 
