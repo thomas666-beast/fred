@@ -160,7 +160,19 @@ public class ContentFilter {
 				true, true, true, true, true, false,
 				l10n("textCssReadAdvice"),
 				true, "utf-8", new CSSReadFilter(), true));
-
+		
+		// Video
+		// mp4
+		register(new FilterMIMEType("video/mp4", "mp4", new String[] {"audio/mp4", "video/x-m4v"}, new String[] {"m4v", "m4a"},
+				false, false, new MP4Filter(),
+				false, false, false, true, false, false,
+				"MP4 video (fragmented, whitelisted codecs only)", false, null, null, false));
+		
+		// webm
+		register(new FilterMIMEType("video/webm", "webm", new String[] {"audio/webm"}, new String[0],
+				false, false, new WebMFilter(),
+				false, false, false, true, false, false,
+				"WebM (VP8/VP9/AV1 video, Opus/Vorbis audio)", false, null, null, false));
 	}
 
 	private static String l10n(String key) {
