@@ -15,7 +15,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Whitelist filter for WebM (VP8/VP9/AV1 video, Opus/Vorbis audio).
+ * Whitelist filter for WebM (VP8/VP9/AV1 video, Opus/Vorbis audio) and, with
+ * {@link #matroska()}, for Matroska (MKV/MKA) with a slightly longer codec list.
+ * Attachments, Tags, Chapters and every other element that is not whitelisted are voided.
  * Layout preserving: elements that are not whitelisted are replaced by EBML Void
  * elements of exactly the same total length.
  */
@@ -32,8 +34,32 @@ public class WebMFilter implements ContentDataFilter {
     private static final int MAX_DEPTH = 8;
     private static final int MAX_ELEMENTS = 1000000;
 
-    private static final Set<String> CODECS = new HashSet<String>(Arrays.asList(
+    private static final Set<String> WEBM_CODECS = new HashSet<String>(Arrays.asList(
             "V_VP8", "V_VP9", "V_AV1", "A_OPUS", "A_VORBIS"));
+    private static final Set<String> MATROSKA_CODECS = new HashSet<String>(Arrays.asList(
+            "V_VP8", "V_VP9", "V_AV1", "V_MPEG4/ISO/AVC", "A_OPUS", "A_VORBIS", "A_AAC"));
+    private static final Set<String> WEBM_DOCTYPES = new HashSet<String>(Arrays.asList("webm"));
+    private static final Set<String> MATROSKA_DOCTYPES = new HashSet<String>(Arrays.asList("matroska", "webm"));
+
+    private final Set<String> codecs;
+    private final Set<String> docTypes;
+    private final boolean matroska;
+
+    /** Filter for WebM. */
+    public WebMFilter() {
+        this(false);
+    }
+
+    private WebMFilter(boolean matroska) {
+        this.matroska = matroska;
+        this.codecs = matroska ? MATROSKA_CODECS : WEBM_CODECS;
+        this.docTypes = matroska ? MATROSKA_DOCTYPES : WEBM_DOCTYPES;
+    }
+
+    /** Filter for Matroska (.mkv, .mka): also H.264 and AAC, DocType matroska or webm. */
+    public static WebMFilter matroska() {
+        return new WebMFilter(true);
+    }
 
     private static final Map<Long, Set<Long>> ALLOWED = new HashMap<Long, Set<Long>>();
 
@@ -72,7 +98,7 @@ public class WebMFilter implements ContentDataFilter {
     public void readFilter(InputStream input, OutputStream output, String charset,
             Map<String, String> otherParams, String schemeHostAndPort, FilterCallback cb)
             throws DataFilterException, IOException {
-        new Run().filter(input, output);
+        new Run(this).filter(input, output);
     }
 
     private static boolean allowedUnder(long parent, long id) {
@@ -121,8 +147,13 @@ public class WebMFilter implements ContentDataFilter {
     }
 
     private static final class Run {
+        private final WebMFilter f;
         private int elements;
         private boolean sawEbml, sawDocType, sawData;
+
+        Run(WebMFilter f) {
+            this.f = f;
+        }
 
         void filter(InputStream input, OutputStream output) throws DataFilterException, IOException {
             DataInputStream in = new DataInputStream(new BufferedInputStream(input));
@@ -192,14 +223,21 @@ public class WebMFilter implements ContentDataFilter {
             long total = h.raw.length + h.size;
             byte[] hdr = voidHeader(total);
             out.write(hdr);
-            long n = total - hdr.length;
+            // Input: only the payload (h.size bytes) is left, the header is already read.
+            // Output: the Void header plus zeros, so that the element keeps its total length.
+            long toRead = h.size;
             byte[] buf = new byte[65536];
-            while (n > 0) {
-                int r = in.read(buf, 0, (int) Math.min(buf.length, n));
+            while (toRead > 0) {
+                int r = in.read(buf, 0, (int) Math.min(buf.length, toRead));
                 if (r < 0) throw fail("truncated data");
-                Arrays.fill(buf, 0, r, (byte) 0);
-                out.write(buf, 0, r);
-                n -= r;
+                toRead -= r;
+            }
+            long zeros = total - hdr.length;
+            Arrays.fill(buf, (byte) 0);
+            while (zeros > 0) {
+                int n = (int) Math.min(buf.length, zeros);
+                out.write(buf, 0, n);
+                zeros -= n;
             }
         }
 
@@ -230,12 +268,14 @@ public class WebMFilter implements ContentDataFilter {
                     System.arraycopy(hdr, 0, b, p, hdr.length);
                     Arrays.fill(b, p + hdr.length, pe, (byte) 0);
                 } else if (id == ID_DOCTYPE) {
-                    if (!"webm".equals(new String(b, pay, pe - pay, StandardCharsets.ISO_8859_1)))
-                        throw fail("DocType is not webm");
+                    String doc = new String(b, pay, pe - pay, StandardCharsets.ISO_8859_1);
+                    if (!f.docTypes.contains(doc))
+                        throw fail(f.matroska ? "DocType is not matroska or webm" : "DocType is not webm");
                     sawDocType = true;
                 } else if (id == ID_CODEC_ID) {
                     String codec = new String(b, pay, pe - pay, StandardCharsets.ISO_8859_1);
-                    if (!CODECS.contains(codec)) throw fail("codec not allowed");
+                    if (!f.codecs.contains(codec) && !(f.matroska && codec.startsWith("A_AAC/")))
+                        throw fail("codec not allowed");
                 } else if (ALLOWED.containsKey(id)) {
                     filterRange(b, pay, pe, depth + 1, id);
                 }
@@ -264,7 +304,7 @@ public class WebMFilter implements ContentDataFilter {
     }
 
     private static DataFilterException fail(String why) {
-        return new DataFilterException("Invalid WebM", "Invalid WebM",
-                "The WebM data could not be filtered safely: " + why);
+        return new DataFilterException("Invalid WebM or Matroska", "Invalid WebM or Matroska",
+                "The WebM or Matroska data could not be filtered safely: " + why);
     }
 }

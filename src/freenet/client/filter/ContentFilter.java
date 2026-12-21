@@ -173,6 +173,12 @@ public class ContentFilter {
 				false, false, new WebMFilter(),
 				false, false, false, true, false, false,
 				"WebM (VP8/VP9/AV1 video, Opus/Vorbis audio)", false, null, null, false));
+
+		// mkv (Matroska): same parser as WebM, DocType matroska or webm, H.264 and AAC allowed
+		register(new FilterMIMEType("video/matroska", "mkv", new String[] {"video/x-matroska", "audio/x-matroska"}, new String[] {"mka"},
+				false, false, WebMFilter.matroska(),
+				false, false, false, true, false, false,
+				"Matroska (VP8/VP9/AV1/H.264 video, Opus/Vorbis/AAC audio; attachments and tags removed)", false, null, null, false));
 	}
 
 	private static String l10n(String key) {
