@@ -157,13 +157,25 @@ info:
 	    if [ -f "$$d/lib/hyphanet.jar" ] && [ -x "$(JAVA)" ]; then \
 	        ns=$$("$(JAVA)" -Dhyphanet.home="$$d" -jar "$$d/lib/hyphanet.jar" status 2>&1 | head -n 1); \
 	        bs=$$("$(JAVA)" -Dhyphanet.home="$$d" -jar "$$d/lib/hyphanet.jar" bridge-status 2>&1 | head -n 1); \
-	        echo "  node:      $$ns"; echo "  bridge:    $$bs"; \
+	        fp=$$(sed -n 's/^fproxy\.port=//p' "$$d/data/freenet.ini" 2>/dev/null | head -n 1 | tr -d ' \r'); fp=$${fp:-8888}; \
+	        fc=$$(sed -n 's/^fcp\.port=//p' "$$d/data/freenet.ini" 2>/dev/null | head -n 1 | tr -d ' \r'); fc=$${fc:-9481}; \
+	        br=$$(sed -n 's/^port=//p' "$$d/conf/wsbridge.conf" 2>/dev/null | head -n 1 | tr -d ' \r'); br=$${br:-9482}; \
+	        echo "  node:      $$ns"; \
+	        echo "  bridge:    $$bs"; \
+	        echo "  ports:     web $$fp = web interface (open http://127.0.0.1:$$fp/ in the browser)"; \
+	        echo "             fcp $$fc = FCP, for programs and the bridge"; \
+	        echo "             bridge $$br = WebSocket bridge (browser pages, scripts)"; \
 	        pids=$$(printf '%s\n%s\n' "$$ns" "$$bs" | sed -n 's/.*java pid \([0-9][0-9]*\).*/\1/p'); \
 	        socks=$$(for p in $$pids; do \
 	            if command -v ss >/dev/null 2>&1; then ss -ltnp 2>/dev/null | grep "pid=$$p," | awk '{print $$4}'; \
 	            else lsof -nP -iTCP -sTCP:LISTEN -a -p $$p 2>/dev/null | awk 'NR>1{print $$9}'; fi; \
-	        done | sort -u | tr '\n' ' '); \
-	        echo "  listening: $${socks:--}"; \
+	        done | sort -u); \
+	        out=""; for s in $$socks; do \
+	            p=$${s##*:}; \
+	            case "$$p" in "$$fp") l=web;; "$$fc") l=fcp;; "$$br") l=bridge;; *) l=other;; esac; \
+	            out="$$out$$s=$$l  "; \
+	        done; \
+	        echo "  listening: $${out:--}"; \
 	    else echo "  not installed"; fi; \
 	done; \
 	[ $$found -eq 1 ] || echo "No node found in $(WORKSPACE) (see: make list)"
