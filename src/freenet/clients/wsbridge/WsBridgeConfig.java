@@ -84,17 +84,24 @@ final class WsBridgeConfig {
 		new SecureRandom().nextBytes(raw);
 		StringBuilder token = new StringBuilder();
 		for (byte b : raw) token.append(String.format("%02x", b));
+
+		File conf = file.getAbsoluteFile().getParentFile();
+		File home = conf == null ? null : conf.getParentFile();
+		WsBridgeDefaults d = home == null ? WsBridgeDefaults.read(new File(".")) : WsBridgeDefaults.read(home);
+
 		String text =
 			"# Hyphanet WebSocket bridge. Created automatically on first start.\n"
 			+ "# Only local connections are accepted unless tlsKeystore is set.\n"
+			+ "# The ports and allowedOrigins below were taken from this install. If you change\n"
+			+ "# fproxy.port or fcp.port in freenet.ini later, change fcpPort and allowedOrigins here too.\n"
 			+ "bind=127.0.0.1\n"
-			+ "port=9482\n"
+			+ "port=" + d.bridgePort + "\n"
 			+ "path=/fcp\n"
 			+ "fcpHost=127.0.0.1\n"
-			+ "fcpPort=9481\n"
+			+ "fcpPort=" + d.fcpPort + "\n"
 			+ "token=" + token + "\n"
-			+ "# Web pages allowed to connect, comma separated, e.g. http://127.0.0.1:8888\n"
-			+ "allowedOrigins=\n"
+			+ "# Web pages allowed to connect, comma separated\n"
+			+ "allowedOrigins=" + d.allowedOrigins + "\n"
 			+ "maxMessageBytes=1048576\n"
 			+ "maxConnections=8\n"
 			+ "authTimeoutSeconds=10\n"
@@ -104,10 +111,12 @@ final class WsBridgeConfig {
 			+ "retryMillis=5000\n"
 			+ "tlsKeystore=\n"
 			+ "tlsKeystorePassword=\n";
-		File parent = file.getAbsoluteFile().getParentFile();
-		if (parent != null) parent.mkdirs();
-		Files.createFile(file.toPath(), java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+
+		if (conf != null) conf.mkdirs();
+		Files.createFile(file.toPath(), PosixFilePermissions.asFileAttribute(
 			PosixFilePermissions.fromString("rw-------")));
-		try (OutputStream out = Files.newOutputStream(file.toPath())) { out.write(text.getBytes(FcpCodec.UTF8)); }
+		try (OutputStream out = Files.newOutputStream(file.toPath())) {
+			out.write(text.getBytes(FcpCodec.UTF8));
+		}
 	}
 }

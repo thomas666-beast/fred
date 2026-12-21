@@ -47,7 +47,7 @@ public class WsBridgeServerTest {
 		WsBridgeConfig.loadOrCreate(conf); // creates the file with a token
 		String text = new String(Files.readAllBytes(conf.toPath()), "UTF-8")
 			.replace("port=9482", "port=0").replace("fcpPort=9481", "fcpPort=" + fcp.getLocalPort())
-			.replace("allowedOrigins=", "allowedOrigins=http://ok.example")
+			.replaceAll("(?m)^allowedOrigins=.*$", "allowedOrigins=http://ok.example")
 			.replace("retryMillis=5000", "retryMillis=500").replace("resumeSeconds=60", "resumeSeconds=5");
 		Files.write(conf.toPath(), text.getBytes("UTF-8"));
 		bridge = WsBridgeServer.create(conf);

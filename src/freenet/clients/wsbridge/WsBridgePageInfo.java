@@ -30,18 +30,25 @@ public final class WsBridgePageInfo {
 
     private static File locate() {
         if (override != null) return override;
-        String[] homes = {
-            System.getProperty("hyphanet.home"),
-            System.getenv("HYPHANET_HOME"),
-            System.getProperty("user.home") + "/.local/share/hyphanet"
-        };
-        for (String h : homes) {
-            if (h == null || h.isEmpty()) continue;
-            File f = new File(h, "conf/wsbridge.conf");
+
+        String home = System.getProperty("hyphanet.home");
+        if (home != null && !home.isEmpty()) {
+            File f = new File(home, "conf/wsbridge.conf");
             if (f.isFile()) return f;
         }
-        File rel = new File("../conf/wsbridge.conf");
+
+        File rel = new File("../conf/wsbridge.conf").getAbsoluteFile();
         if (rel.isFile()) return rel;
+
+        String env = System.getenv("HYPHANET_HOME");
+        if (env != null && !env.isEmpty()) {
+            File f = new File(env, "conf/wsbridge.conf");
+            if (f.isFile()) return f;
+        }
+
+        File def = new File(System.getProperty("user.home"), ".local/share/hyphanet/conf/wsbridge.conf");
+        if (def.isFile()) return def;
+
         File here = new File("wsbridge.conf");
         return here.isFile() ? here : null;
     }

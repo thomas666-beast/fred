@@ -2,10 +2,12 @@
 //
 //   launcherJar   build/launcher/hyphanet.jar: starts, stops and watches the node (freenet.launcher)
 //   portable      build/dist/hyphanet-<build>-portable.zip and .tar.gz: every system with Java 17 or
-//                 newer, also FreeBSD and OpenBSD. Unpack, then: java -jar hyphanet/lib/hyphanet.jar start
+//                 newer, also FreeBSD and OpenBSD. Unpack, then: hyphanet/bin/hyphanet start
+//                 (or: java -jar hyphanet/lib/hyphanet.jar start)
 //   installer     build/dist/: a native installer with its own Java, for the system Gradle runs on:
 //                 Linux .deb (or .rpm), Windows .exe (needs WiX), macOS .dmg. Made by jpackage, so it must
 //                 run on each system once. -PinstallerType=app-image|deb|rpm|exe|msi|dmg|pkg chooses.
+//                 It also has the command line launcher hyphanet-cli (same commands as bin/hyphanet).
 
 def hyphanetBuild = (file('src/freenet/node/Version.java').text =~ /buildNumber\s*=\s*(\d+)/)[0][1]
 def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
@@ -48,6 +50,13 @@ def portableContent = { spec ->
         into('lib') { from tasks.named('copyRuntimeLibs') }
         into('conf') { from 'src/freenet/launcher/hyphanet.conf' }
         into('icons') { from 'packaging/icons' }
+        // The hyphanet command: bin/hyphanet (Linux, macOS, BSD) and bin/hyphanet.cmd (Windows).
+        into('bin') {
+            from 'packaging/bin'
+            filePermissions {
+                unix('rwxr-xr-x')
+            }
+        }
         from('packaging/portable') { include 'README.txt' }
         from('LICENSE')
     }
@@ -72,7 +81,8 @@ tasks.register('portable') {
     dependsOn 'portableZip', 'portableTar'
 }
 
-// Input folder of jpackage: the jars, the seed nodes and the settings of the "Stop" menu entry.
+// Input folder of jpackage: the jars, the seed nodes and the settings of the "Stop" menu entry
+// and of the hyphanet-cli command line launcher.
 def jpackageInput = layout.buildDirectory.dir('jpackage/input')
 def jpackageWork = layout.buildDirectory.dir('jpackage')
 tasks.register('jpackageInput', Sync) {
@@ -82,6 +92,9 @@ tasks.register('jpackageInput', Sync) {
         def icon = file("packaging/icons/hyphanet-stop.${isWindows ? 'ico' : isMac ? 'icns' : 'png'}")
         jpackageWork.get().file('stop.properties').asFile.text =
             "arguments=stop\nicon=${icon.absolutePath.replace('\\', '/')}\nwin-console=false\nwin-menu=true\nwin-shortcut=false\nlinux-shortcut=true\n"
+        // Without arguments it prints the help; with arguments it runs them (hyphanet-cli list, ...).
+        jpackageWork.get().file('cli.properties').asFile.text =
+            "arguments=help\nwin-console=true\nwin-menu=false\nwin-shortcut=false\nlinux-shortcut=false\n"
     }
 }
 
@@ -129,6 +142,7 @@ tasks.register('installer', Exec) {
                     '--jlink-options', '--strip-debug --no-man-pages --no-header-files',
                     '--icon', icon.path,
                     '--add-launcher', 'Hyphanet Stop=' + jpackageWork.get().file('stop.properties').asFile.path,
+                    '--add-launcher', 'hyphanet-cli=' + jpackageWork.get().file('cli.properties').asFile.path,
                     '--dest', dest.path]
         if (type != 'app-image')
             args += ['--license-file', file('LICENSE').path]

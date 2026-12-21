@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Locale;
+import java.nio.file.StandardOpenOption;
 
 /**
  * The folders of one Hyphanet installation.
@@ -78,6 +79,31 @@ final class Home {
 		return new File(xdg != null && xdg.startsWith("/") ? xdg : user + "/.local/share", "hyphanet");
 	}
 
+	/** The workspace: every node of this user is a sub-folder of it. */
+	static File workspace() {
+		return new File(System.getProperty("user.home"), "hyphanet-workspace");
+	}
+
+	/** A node name is letters, digits, - and _ only, so it can never leave the workspace. */
+	static boolean validName(String name) {
+		return name != null && name.length() <= 64 && name.matches("[A-Za-z0-9_-]+");
+	}
+
+	static File nodeDir(String name) {
+		if (!validName(name))
+			throw new IllegalArgumentException("A node name may contain only letters, digits, - and _ (up to 64): " + name);
+		return new File(workspace(), name);
+	}
+
+	static Home of(File dir) {
+		return new Home(dir, jarDir());
+	}
+
+	/** The home of a named node in the workspace, or the usual home when no name is given. */
+	static Home find(String node) {
+		return node == null ? find() : of(nodeDir(node));
+	}
+
 	static boolean isWindows() {
 		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 	}
@@ -102,23 +128,56 @@ final class Home {
 		for (File dir : new File[] { conf, data, logs, run, new File(data, "tmp") })
 			if (!dir.isDirectory() && !dir.mkdirs())
 				throw new IOException("Cannot create " + dir);
+
 		File settings = settingsFile();
-		if (!settings.exists())
+		if (!settings.exists()) {
 			copyResource("hyphanet.conf", settings);
-		// A new node writes its own logs to logs/ too. An existing freenet.ini is not changed.
+			String bridgePort = portProperty("hyphanet.bridgePort");
+			if (bridgePort != null)
+				Files.write(settings.toPath(),
+					("\n# Port of the WebSocket bridge. Used when conf/wsbridge.conf is created.\n"
+						+ "bridgePort = " + bridgePort + "\n").getBytes(StandardCharsets.UTF_8),
+					StandardOpenOption.APPEND);
+		}
+
+		// A new node writes its own logs to logs/ too, and starts on the ports of this install.
+		// An existing freenet.ini is not changed.
 		File ini = new File(data, "freenet.ini");
-		if (!ini.exists())
-			Files.write(ini.toPath(), ("logger.dirname=" + relative(data, logs) + "\nEnd\n").getBytes(StandardCharsets.UTF_8));
+		if (!ini.exists()) {
+			StringBuilder text = new StringBuilder("logger.dirname=" + relative(data, logs) + "\n");
+			String fproxyPort = portProperty("hyphanet.fproxyPort");
+			String fcpPort = portProperty("hyphanet.fcpPort");
+			if (fproxyPort != null) text.append("fproxy.port=").append(fproxyPort).append('\n');
+			if (fcpPort != null) text.append("fcp.port=").append(fcpPort).append('\n');
+			text.append("End\n");
+			Files.write(ini.toPath(), text.toString().getBytes(StandardCharsets.UTF_8));
+		}
+
 		// Opennet seed nodes, shipped next to the jars.
 		File seeds = new File(data, "seednodes.fref");
 		File shipped = libDir == null ? null : new File(libDir, "seednodes.fref");
 		if (!seeds.exists() && shipped != null && shipped.isFile())
 			Files.copy(shipped.toPath(), seeds.toPath());
+
 		// The bridge settings moved from data/ to conf/.
 		File oldBridge = new File(data, "wsbridge.conf");
 		File bridge = new File(conf, "wsbridge.conf");
 		if (oldBridge.isFile() && !bridge.exists())
 			Files.move(oldBridge.toPath(), bridge.toPath(), StandardCopyOption.ATOMIC_MOVE);
+	}
+
+	/** A port from a -D option (set by make install), or null when it was not given. */
+	private static String portProperty(String key) throws IOException {
+		String v = System.getProperty(key);
+		if (v == null || v.trim().isEmpty())
+			return null;
+		try {
+			int n = Integer.parseInt(v.trim());
+			if (n < 1 || n > 65535) throw new NumberFormatException();
+			return Integer.toString(n);
+		} catch (NumberFormatException e) {
+			throw new IOException(key + " must be a port from 1 to 65535, not \"" + v + "\"");
+		}
 	}
 
 	private static String relative(File from, File to) {

@@ -209,6 +209,7 @@ final class Service {
 		List<String> command = new ArrayList<String>();
 		command.add(Home.javaCommand());
 		command.addAll(jvmOptions);
+		command.add("-Dhyphanet.home=" + home.home.getPath());
 		command.add("-cp");
 		command.add(home.classPath());
 		command.add(mainClass);

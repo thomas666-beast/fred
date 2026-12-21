@@ -24,19 +24,59 @@ There are two Makefiles. Use the one that fits your JDK:
 of macOS). `make jdk` shows which one. To choose one yourself, add `JDK=`, for example
 `make install JDK=/usr/lib/jvm/java-21-openjdk-amd64`. On FreeBSD and OpenBSD use `gmake`.
 
-    make install     # builds the project and copies it to ~/.local/share/hyphanet
+    make install     # builds the project and installs the node "default" in ~/hyphanet-workspace/default
     make start       # starts the node in the background
     make status      # shows whether it runs
 
 Then open <http://127.0.0.1:8888/> in your browser. The first visit shows a short setup wizard.
 Stop the node with `make stop`.
 
-To install somewhere else, add `PREFIX=`, for example `make install PREFIX=/opt/hyphanet`, and
-use the same `PREFIX` for `make start` and `make stop`.
+## The workspace and the nodes
+
+Every node lives in one folder, the workspace `~/hyphanet-workspace`, in a sub-folder with the name
+of the node. Every command works only inside the workspace, and you give only the name of the node:
+
+    make start NODE=hy2
+
+Without `NODE=` the node is called `default`. A name may contain only letters, digits, `-` and `_`
+(up to 64 characters in the `hyphanet` command), so it can never point outside the workspace. The
+workspace folder is fixed: `PREFIX=` and `WORKSPACE=` on the command line are ignored on purpose. To
+move it, edit the `WORKSPACE` line at the top of `mk/common.mk`.
+
+### Several nodes on one computer
+
+Each node needs its own ports. Give them when you install the node:
+
+    make install NODE=hy2 FPROXY_PORT=8889 FCP_PORT=9491 BRIDGE_PORT=9492
+    make start NODE=hy2
+
+| Node | Web interface (`FPROXY_PORT`) | FCP (`FCP_PORT`) | Bridge (`BRIDGE_PORT`) |
+| --- | --- | --- | --- |
+| default | 8888 | 9481 | 9482 |
+| hy2 | 8889 | 9491 | 9492 |
+| hy3 | 8890 | 9501 | 9502 |
+
+The ports are written once by `make install`, only when the files do not exist yet. After that,
+change them in `data/freenet.ini` and `conf/` of that node. A node uses its ports whether it runs
+or not, so give each node its own set.
+
+### Seeing and removing nodes
+
+    make list                 # every node of the workspace and whether node and bridge run
+    make info                 # status, host and ports of every node
+    make info NODE=hy2        # the same for one node
+    make destroy NODE=hy2     # stops the node, asks yes/no, then deletes that node's folder
+
+- `make info` shows the web address, the FCP address and the bridge address with the ports from the
+  settings of the node, and whether each port is open at the moment.
+- `make destroy` deletes the whole folder of one node: its data, keys, settings and logs. It needs
+  `NODE=name` (no default), checks that the folder is a real folder inside the workspace (not a
+  symbolic link), stops the bridge and the node, and deletes only after you answer `yes`. Any other
+  answer deletes nothing, and the node stays stopped.
 
 ### What is where
 
-    ~/.local/share/hyphanet/
+    ~/hyphanet-workspace/<name>/
         lib/     the program (freenet.jar, hyphanet.jar, libraries). make uninstall removes only this.
         conf/    hyphanet.conf: watchdog, logs, memory of the node (-Xmx). wsbridge.conf: the bridge.
         data/    your node: freenet.ini, keys, datastore, downloads. Kept when you update or uninstall.
@@ -59,27 +99,67 @@ Tanuki wrapper on every system:
 - Watchdog: 5 minutes after the start it checks the web interface every 60 seconds. After 3 checks
   without an answer it writes a thread dump to the log, stops Java and starts it again.
 - `make dump` and the thread dump button write all stack traces to the node log.
+- `start` also starts the WebSocket bridge once the node answers. `stop` stops the bridge first and
+  then the node. `make bridge-start` and `make bridge-stop` control the bridge alone.
 
 All of these numbers are settings in `conf/hyphanet.conf`; the comments there explain each one.
 The node updates itself only through `make update` (auto-update stays off). Starting at boot is not
 part of this; run `make start` from your session start-up if you want it.
+
+### Make commands
+
+All commands that work on one node take `NODE=name` (default `default`).
 
 | Command | What it does |
 | --- | --- |
 | `make` | lists all commands |
 | `make build` | compiles and collects the jar files in `build/output` |
 | `make test` | runs all tests |
-| `make install` / `make uninstall` | copies or removes the program (node data, settings and logs are kept) |
+| `make install` / `make uninstall` | copies or removes the program of one node (node data, settings and logs are kept) |
+| `make list` / `make info` | shows the nodes of the workspace, their state, hosts and ports |
+| `make destroy NODE=name` | stops one node and deletes its folder after a yes/no question |
 | `make start` / `stop` / `restart` / `status` / `logs` / `dump` | controls the node in the background |
-| `make bridge-start` / `bridge-stop` / `bridge-status` | controls the optional WebSocket bridge |
+| `make bridge-start` / `bridge-stop` / `bridge-status` | controls the WebSocket bridge of the node |
 | `make portable` | `build/dist/hyphanet-<build>-portable.zip` and `.tar.gz` |
 | `make installer` | an installer with its own Java for the system you run it on |
 | `make check-update` / `make update` | checks git for new commits / pulls, installs and restarts |
+| `make seeds` / `make seeds-update` | copies the opennet seed nodes into the node / downloads a fresh list |
 | `make clean` | removes build output |
 
 Updating: `make update` (or `git pull`, then `make install` and `make restart`).
 
-### Packages for other systems
+## The `hyphanet` command (without make)
+
+The packages do not need `make`. The same program, the launcher, has the same commands, and the
+workspace rules are the same:
+
+    hyphanet start --node hy2
+    hyphanet list
+    hyphanet info
+    hyphanet destroy --node hy2
+
+| Command | What it does |
+| --- | --- |
+| `start`, `stop`, `restart`, `status` | control the node in the background (`start` also starts the bridge, `stop` stops it first) |
+| `dump`, `logs [lines]` | thread dump to the node log, end of the node log (50 lines by default) |
+| `bridge-start`, `bridge-stop`, `bridge-status` | the WebSocket bridge alone |
+| `run` | runs the node in the foreground (Ctrl+C stops it) |
+| `app` | starts the node if needed and opens the web interface (default without arguments) |
+| `setup` | creates the folders and the settings file |
+| `create --node name [fproxy fcp bridge]` | makes a new node in the workspace. Without ports it takes the first free set: 8888/9481/9482, then 8889/9491/9492, and so on |
+| `list` | the nodes of the workspace and their state |
+| `info [--node name]` | host and ports of one node, or of all nodes |
+| `destroy --node name` | stops the node, asks yes/no, deletes that node's folder |
+| `help` | shows this list |
+
+`--node name` (or `-n name`, or `--node=name`) selects a node of the workspace. Without it, a command
+uses the folder of the package: the folder of the unpacked archive for the portable package, and the
+folder of your user for an installer (see below). A node that does not exist yet must be made with
+`create` first.
+
+Without `make` and without the package, the same works with `java -jar lib/hyphanet.jar <command>`.
+
+## Packages
 
 | System | Command | Result in `build/dist` | Needs |
 | --- | --- | --- | --- |
@@ -88,12 +168,41 @@ Updating: `make update` (or `git pull`, then `make install` and `make restart`).
 | Windows | `gradlew.bat installer` | `Hyphanet-0.7.<build>.exe` | [WiX Toolset](https://wixtoolset.org) on `PATH` |
 | FreeBSD, OpenBSD, any | `make portable` | `hyphanet-<build>-portable.tar.gz` and `.zip` | Java 17+ on the computer that runs it |
 
-The installers bring their own Java and add two menu entries with icons: **Hyphanet** (starts the
-node if needed and opens the web interface) and **Hyphanet Stop**. Their data is in
-`~/.local/share/hyphanet` (Linux), `~/Library/Application Support/Hyphanet` (macOS) or
-`%LOCALAPPDATA%\Hyphanet` (Windows). `-PinstallerType=app-image` makes a folder instead of an installer.
-The portable archive contains `README.txt` with the steps for FreeBSD and OpenBSD. The icons are in
-`packaging/icons`.
+`-PinstallerType=app-image` makes a folder instead of an installer (for example
+`./gradlew installer -PinstallerType=app-image`). The icons are in `packaging/icons`.
+
+### Portable archive
+
+Unpack it anywhere. It has `bin/hyphanet` (Linux, macOS, FreeBSD, OpenBSD) and `bin/hyphanet.cmd`
+(Windows), which start `lib/hyphanet.jar` with the Java of your computer (`JAVA_HOME` if it is set,
+otherwise `java` on the `PATH`). `README.txt` inside has the steps for FreeBSD and OpenBSD.
+
+    hyphanet/bin/hyphanet create --node t1
+    hyphanet/bin/hyphanet start --node t1
+    hyphanet/bin/hyphanet info
+    hyphanet/bin/hyphanet stop --node t1
+
+### Installers
+
+The installers bring their own Java and add menu entries with icons: **Hyphanet** (starts the node
+if needed and opens the web interface) and **Hyphanet Stop**. They also add a command line launcher
+called `hyphanet-cli`. Without arguments it shows the help, and with arguments it runs them, like
+`hyphanet`: `hyphanet-cli list`, `hyphanet-cli start --node hy2`. It sits in the program folder of
+the installation, which is not on the `PATH` of your shell.
+
+Without `--node`, an installed program uses the folder of your user: `~/.local/share/hyphanet`
+(Linux), `~/Library/Application Support/Hyphanet` (macOS) or `%LOCALAPPDATA%\Hyphanet` (Windows).
+`list`, `info` and `destroy` look only at the workspace, so that default node is not shown by them
+and cannot be deleted by them.
+
+### What was tested
+
+| Package | State |
+| --- | --- |
+| `make install` and all `make` commands above | tested with three nodes at the same time |
+| Portable archive on Linux (`bin/hyphanet`) | tested: create, list, start, info, stop and destroy |
+| `bin/hyphanet.cmd` on Windows | not run yet |
+| Installers (.deb, .rpm, .dmg, .exe) and `hyphanet-cli` | not tested yet |
 
 ## Web interface
 
@@ -108,27 +217,31 @@ reloading the page. Without the bridge the pages work as before.
 ## WebSocket bridge (optional)
 
 The bridge is a small separate program that lets browsers and scripts talk to the node's FCP port
-over a WebSocket. The node itself is not changed. It is off until you start it:
+over a WebSocket. The node itself is not changed. `make start` (and `hyphanet start`) start it after
+the node, and `make stop` stops it before the node. You can also control it alone:
 
     make bridge-start     # also: make bridge-stop, make bridge-status
 
-The first start creates `~/.local/share/hyphanet/conf/wsbridge.conf` with a random access token
-(owner-only permissions). Logs go to `logs/wsbridge-<date>.log`.
+The first start creates `conf/wsbridge.conf` of the node (for example
+`~/hyphanet-workspace/default/conf/wsbridge.conf`) with a random access token (owner-only
+permissions). Logs go to `logs/wsbridge-<date>.log`. Each node has its own bridge on its own port
+(`BRIDGE_PORT`).
 
 ### Use it from the web interface
 
-Add the address you open in the browser to `allowedOrigins`, then restart the bridge:
+The address you open in the browser must be in `allowedOrigins`. Restart the bridge after changing it:
 
     allowedOrigins=http://127.0.0.1:8888,http://localhost:8888
 
-After that, pages update by themselves: the peer bar, the alert counter, the queue progress and
-notifications. The node puts the bridge address and token into the pages of full-access clients,
-and the browser connects without any setup.
+For a node on other ports, use its own web port, for example `http://127.0.0.1:8889`. After that,
+pages update by themselves: the peer bar, the alert counter, the queue progress and notifications.
+The node puts the bridge address and token into the pages of full-access clients, and the browser
+connects without any setup.
 
 ### Use it from a script
 
-Connect to `ws://127.0.0.1:9482/fcp` with any WebSocket client. No Origin header is needed; the
-token is.
+Connect to `ws://127.0.0.1:9482/fcp` (the port of your node) with any WebSocket client. No Origin
+header is needed; the token is.
 
 1. Send `{"t":"auth","app":"<token>"}`. The bridge answers `{"t":"ready","session":"...",...}`.
 2. Send FCP messages as JSON: `{"t":"fcp","id":1,"name":"ClientHello","fields":{...}}`. Ids count up from 1.
@@ -146,7 +259,7 @@ The complete protocol is in [MODERNIZATION.md](MODERNIZATION.md).
 | `bind`, `port`, `path` | `127.0.0.1`, `9482`, `/fcp` | where the bridge listens |
 | `fcpHost`, `fcpPort` | `127.0.0.1`, `9481` | where the node's FCP is |
 | `token` | random | the access token, at least 32 characters |
-| `allowedOrigins` | empty | web pages allowed to connect, comma separated |
+| `allowedOrigins` | the web address of the node | web pages allowed to connect, comma separated |
 | `maxPendingBytes` | 16 MiB | largest message with data, up to 256 MiB |
 | `maxConnections` | 8 | clients at the same time |
 | `idleTimeoutSeconds` | 300 | closes a silent connection |
@@ -169,9 +282,13 @@ To run only some tests, use Gradle directly, for example
 
     ./gradlew test --tests '*M3UFilterTest'
 
+`NewPacketFormatTest.testLostLastAck` failed once in a full run and passed when run alone. If it
+fails, run it again on its own before looking for a cause.
+
 ### Run your changes as node
 
-`make install` followed by `make restart` runs your build.
+`make install` followed by `make restart` runs your build (add `NODE=name` for a node other than
+`default`).
 
 To override values set in `build.gradle` put them into [the file](https://docs.gradle.org/8.14.3/userguide/build_environment.html)
 `gradle.properties` in the format `variable = value`. For instance:
